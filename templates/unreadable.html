@@ -1,0 +1,1286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PARK-ALERT | Unreadable Plate Alerts</title>
+
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+  <!-- Unified Sotheby's Luxury Design System -->
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css') }}">
+
+  <style>
+    [hidden] { display: none !important; }
+
+    /* Sidebar unseen badge */
+    .nav-badge {
+      margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px;
+      background: var(--crimson); color: #fff; font-family: var(--font-mono); font-size: 0.68rem; font-weight: 700;
+      display: none; align-items: center; justify-content: center; letter-spacing: 0;
+      box-shadow: 0 0 10px var(--crimson-glow); animation: badgePulse 2s ease-in-out infinite;
+    }
+    .nav-badge.has-items { display: inline-flex; }
+    @keyframes badgePulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.12); } }
+
+    /* Category summary cards */
+    .ua-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.25rem; margin-bottom: 1.5rem; }
+    .ua-card {
+      display: flex; align-items: center; gap: 1rem; padding: 1.1rem 1.4rem; text-align: left; width: 100%;
+      background: var(--sothebys-panel); border: 1px solid var(--sothebys-border); border-radius: 6px;
+      color: var(--text-white); cursor: pointer; font-family: var(--font-sans);
+      box-shadow: var(--shadow-subtle); transition: var(--transition-smooth);
+    }
+    .ua-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-elevated); }
+    .ua-card.active { box-shadow: 0 0 0 1px var(--card-accent), 0 8px 28px var(--card-glow); border-color: var(--card-accent); }
+    .ua-card-icon {
+      width: 48px; height: 48px; border-radius: 8px; flex-shrink: 0; display: flex; align-items: center; justify-content: center;
+      font-size: 1.25rem; color: var(--card-accent); background: var(--card-glow); border: 1px solid var(--card-accent);
+    }
+    .ua-card-label { font-size: 0.74rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-secondary); }
+    .ua-card-count { font-family: var(--font-serif); font-size: 2rem; font-weight: 700; line-height: 1.1; color: var(--text-white); }
+    .ua-card-chevron { margin-left: auto; color: var(--text-muted); }
+    .ua-card.no-plate { --card-accent: #EF4444; --card-glow: rgba(239, 68, 68, 0.16); }
+    .ua-card.blurry   { --card-accent: #F59E0B; --card-glow: rgba(245, 158, 11, 0.16); }
+    .ua-card.wrong    { --card-accent: #60A5FA; --card-glow: rgba(96, 165, 250, 0.16); }
+
+    /* Filter tabs + status dropdown */
+    .ua-filter-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.25rem; }
+    .ua-tabs { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+    .ua-tab {
+      padding: 0.55rem 1.1rem; border-radius: 4px; border: 1px solid var(--sothebys-border); background: rgba(11, 25, 44, 0.7);
+      color: var(--text-secondary); font-family: var(--font-sans); font-size: 0.8rem; font-weight: 600; cursor: pointer;
+      letter-spacing: 0.04em; transition: var(--transition-smooth);
+    }
+    .ua-tab:hover { color: var(--champagne-gold-light); border-color: var(--sothebys-border-gold); }
+    .ua-tab.active { background: var(--champagne-gold); border-color: var(--champagne-gold); color: var(--sothebys-navy-deep); }
+    .ua-status-wrap { display: flex; align-items: center; gap: 0.6rem; }
+    .ua-status-wrap label { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--champagne-gold); }
+    .ua-status-wrap select { width: auto; min-width: 250px; padding: 0.55rem 0.9rem; font-size: 0.82rem; }
+
+    /* Master / detail split */
+    .ua-split { display: grid; grid-template-columns: minmax(340px, 0.9fr) 1.6fr; gap: 1.5rem; align-items: start; }
+    .ua-panel { background: var(--sothebys-panel); border: 1px solid var(--sothebys-border); border-radius: 8px; box-shadow: var(--shadow-elevated); overflow: hidden; }
+    .ua-panel-head {
+      padding: 1rem 1.4rem; background: linear-gradient(180deg, #001A33 0%, #0B192C 100%); border-bottom: 1px solid var(--sothebys-border);
+      display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+    }
+    .ua-panel-title { font-family: var(--font-serif); font-size: 1.1rem; font-weight: 600; color: var(--text-white); display: flex; align-items: center; gap: 0.6rem; }
+    .ua-incident-chip { font-family: var(--font-mono); font-size: 0.78rem; color: var(--champagne-gold); padding: 0.25rem 0.7rem; border: 1px solid var(--sothebys-border-gold); border-radius: 4px; background: rgba(4, 14, 28, 0.6); }
+
+    .ua-search { padding: 1rem 1.2rem 0.4rem; }
+    .ua-search .sothebys-search-input { width: 100%; }
+    .ua-list { max-height: 720px; overflow-y: auto; padding: 0.8rem 1.2rem 1.2rem; display: flex; flex-direction: column; gap: 0.6rem; }
+    .ua-item {
+      display: flex; gap: 0.85rem; padding: 0.7rem; border-radius: 6px; cursor: pointer;
+      background: rgba(4, 14, 28, 0.55); border: 1px solid var(--sothebys-border); transition: var(--transition-smooth);
+    }
+    .ua-item:hover { border-color: var(--sothebys-border-gold); background: rgba(27, 54, 93, 0.25); }
+    .ua-item:focus-visible { outline: 2px solid var(--champagne-gold); outline-offset: 1px; }
+    .ua-item.selected { border-color: var(--champagne-gold); box-shadow: 0 0 0 1px var(--champagne-gold), 0 0 18px var(--champagne-glow); background: rgba(197, 168, 128, 0.07); }
+    .ua-thumb { width: 64px; height: 64px; border-radius: 4px; object-fit: cover; background: #020C17; border: 1px solid var(--sothebys-border); flex-shrink: 0; display: flex; align-items: center; justify-content: center; color: var(--text-muted); overflow: hidden; }
+    .ua-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .ua-item-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+    .ua-item-top { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }
+    .ua-item-id { font-family: var(--font-mono); font-weight: 700; font-size: 0.9rem; color: var(--text-white); }
+    .ua-item-meta { font-size: 0.78rem; color: var(--text-secondary); display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+    .ua-item-meta .sep { color: var(--text-muted); }
+    .ua-item-time { font-family: var(--font-mono); font-size: 0.74rem; color: var(--text-secondary); }
+    .ua-empty { padding: 2.5rem 1.2rem; text-align: center; color: var(--text-secondary); font-size: 0.88rem; }
+
+    /* Category badges + status pills */
+    .ua-badge { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.18rem 0.6rem; border-radius: 999px; font-size: 0.68rem; font-weight: 700; letter-spacing: 0.04em; border: 1px solid; white-space: nowrap; }
+    .cat-no-plate { color: #FCA5A5; background: rgba(239, 68, 68, 0.18); border-color: rgba(239, 68, 68, 0.55); }
+    .cat-blurry   { color: #FCD34D; background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.55); }
+    .cat-wrong    { color: #93C5FD; background: rgba(59, 130, 246, 0.18); border-color: rgba(96, 165, 250, 0.55); }
+    .pill-pending     { color: #FBBF24; background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.5); }
+    .pill-review      { color: #93C5FD; background: rgba(59, 130, 246, 0.14); border-color: rgba(96, 165, 250, 0.5); }
+    .pill-verified    { color: #34D399; background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.5); }
+    .pill-investigate { color: #FDBA74; background: rgba(249, 115, 22, 0.15); border-color: rgba(249, 115, 22, 0.55); }
+    .pill-resolved    { color: #5EEAD4; background: rgba(45, 212, 191, 0.13); border-color: rgba(45, 212, 191, 0.5); }
+    .contact-owner    { color: #34D399; background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.5); }
+    .contact-await    { color: #FBBF24; background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.5); }
+    .contact-none     { color: #CBD5E1; background: rgba(148, 163, 184, 0.12); border-color: rgba(148, 163, 184, 0.45); }
+    .contact-follow   { color: #FDBA74; background: rgba(249, 115, 22, 0.15); border-color: rgba(249, 115, 22, 0.55); }
+    .contact-sent     { color: #5EEAD4; background: rgba(45, 212, 191, 0.13); border-color: rgba(45, 212, 191, 0.5); }
+
+    /* Detail panel */
+    .ua-detail-body { padding: 1.4rem; display: flex; flex-direction: column; gap: 1.5rem; }
+    .ua-detail-top { display: grid; grid-template-columns: minmax(240px, 0.95fr) 1.25fr; gap: 1.4rem; }
+    .ua-evidence-frame { position: relative; background: #000; border: 1px solid var(--sothebys-border); border-radius: 6px; overflow: hidden; aspect-ratio: 4 / 5; display: flex; align-items: center; justify-content: center; }
+    .ua-evidence-frame img { width: 100%; height: 100%; object-fit: contain; display: block; cursor: zoom-in; }
+    .ua-evidence-frame img.enhanced, .ua-lightbox img.enhanced { filter: url(#sharpenFilter) contrast(1.4) brightness(1.2) saturate(1.1); }
+    .ua-evidence-tools { position: absolute; top: 0.6rem; right: 0.6rem; display: flex; gap: 0.4rem; }
+    .ua-icon-btn { width: 34px; height: 34px; border-radius: 6px; border: 1px solid var(--sothebys-border-gold); background: rgba(0, 16, 32, 0.82); color: var(--champagne-gold-light); cursor: pointer; transition: var(--transition-smooth); }
+    .ua-icon-btn:hover, .ua-icon-btn.on { background: var(--champagne-gold); color: var(--sothebys-navy-deep); }
+    .ua-no-evidence { color: var(--text-secondary); text-align: center; padding: 1.5rem; font-size: 0.85rem; }
+    .ua-thumbs { display: flex; gap: 0.5rem; margin-top: 0.6rem; }
+    .ua-thumb-btn { width: 64px; height: 48px; padding: 0; border-radius: 4px; overflow: hidden; border: 2px solid var(--sothebys-border); background: #020C17; cursor: pointer; }
+    .ua-thumb-btn.active { border-color: var(--champagne-gold); }
+    .ua-thumb-btn img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .ua-thumb-label { font-size: 0.68rem; color: var(--text-secondary); margin-top: 0.3rem; letter-spacing: 0.06em; text-transform: uppercase; }
+
+    .ua-facts { display: flex; flex-direction: column; gap: 0.9rem; }
+    .ua-fact-grid { background: rgba(4, 14, 28, 0.55); border: 1px solid var(--sothebys-border); border-radius: 6px; padding: 0.4rem 1rem; }
+    .ua-fact { display: grid; grid-template-columns: 150px 1fr; gap: 0.75rem; padding: 0.6rem 0; border-bottom: 1px solid rgba(27, 54, 93, 0.45); font-size: 0.84rem; align-items: center; }
+    .ua-fact:last-child { border-bottom: none; }
+    .ua-fact dt { color: var(--text-secondary); font-weight: 500; }
+    .ua-fact dd { color: var(--text-white); font-weight: 600; word-break: break-word; }
+    .ua-code { font-family: var(--font-mono); font-size: 0.7rem; color: var(--text-muted); display: block; font-weight: 400; }
+    .ua-ocr { font-family: var(--font-mono); letter-spacing: 0.08em; }
+    .ua-ocr-none { color: var(--text-muted); font-style: italic; font-weight: 400; }
+    .ua-audit-note { font-size: 0.78rem; color: var(--text-secondary); padding: 0.7rem 0.9rem; border: 1px dashed var(--sothebys-border-gold); border-radius: 6px; background: rgba(197, 168, 128, 0.05); }
+    .ua-audit-note strong { color: var(--champagne-gold-light); }
+
+    .ua-verify { display: grid; grid-template-columns: 1.3fr 1fr; gap: 1.4rem; padding-top: 1.2rem; border-top: 1px solid var(--sothebys-border); }
+    .ua-section-title { font-family: var(--font-serif); font-size: 1rem; font-weight: 600; color: var(--text-white); margin-bottom: 0.75rem; display: flex; align-items: center; gap: 0.5rem; }
+    .verify-options { display: flex; flex-direction: column; gap: 0.5rem; }
+    .verify-option { display: flex; align-items: flex-start; gap: 0.7rem; padding: 0.65rem 0.8rem; border-radius: 6px; cursor: pointer; border: 1px solid var(--sothebys-border); background: rgba(4, 14, 28, 0.55); transition: var(--transition-smooth); }
+    .verify-option:hover { border-color: var(--sothebys-border-gold); }
+    .verify-option.selected { border-color: var(--champagne-gold); background: rgba(197, 168, 128, 0.09); }
+    .verify-option input { margin-top: 0.25rem; accent-color: var(--champagne-gold); flex-shrink: 0; }
+    .verify-option-label { display: block; font-size: 0.86rem; font-weight: 600; color: var(--text-white); }
+    .verify-option-effect { display: block; font-size: 0.72rem; color: var(--text-secondary); margin-top: 0.15rem; }
+    .ua-plate-group { margin-top: 0.9rem; padding: 0.9rem; border: 1px solid var(--sothebys-border-gold); border-radius: 6px; background: rgba(197, 168, 128, 0.06); }
+    .ua-plate-group .sothebys-field-input { font-family: var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; font-weight: 700; }
+    .ua-field-hint { font-size: 0.72rem; margin-top: 0.4rem; color: var(--text-secondary); min-height: 1rem; }
+    .ua-field-hint.ok { color: #34D399; }
+    .ua-field-hint.bad { color: #FCA5A5; }
+    .ua-remarks { width: 100%; min-height: 170px; resize: vertical; font-family: var(--font-sans); line-height: 1.5; }
+    .ua-remarks-count { text-align: right; font-family: var(--font-mono); font-size: 0.72rem; color: var(--text-secondary); margin-top: 0.35rem; }
+    .ua-remarks-count.full { color: #FBBF24; }
+
+    .ua-actions { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding-top: 1.2rem; border-top: 1px solid var(--sothebys-border); }
+    .ua-msg { padding: 0.8rem 1rem; border-radius: 6px; font-size: 0.85rem; border: 1px solid; display: flex; gap: 0.6rem; align-items: flex-start; }
+    .ua-msg.ok   { background: rgba(16, 185, 129, 0.14); border-color: #10B981; color: #6EE7B7; }
+    .ua-msg.err  { background: rgba(239, 68, 68, 0.14); border-color: #EF4444; color: #FCA5A5; }
+    .ua-msg.info { background: rgba(245, 158, 11, 0.13); border-color: #F59E0B; color: #FCD34D; }
+    .btn-sothebys-gold:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
+
+    .ua-sound { display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.78rem; color: var(--text-secondary); cursor: pointer; user-select: none; }
+    .ua-sound input { accent-color: var(--champagne-gold); }
+
+    /* Lightbox */
+    .ua-lightbox { position: fixed; inset: 0; z-index: 4000; background: rgba(0, 8, 18, 0.94); display: none; align-items: center; justify-content: center; padding: 2rem; overflow: auto; }
+    .ua-lightbox.open { display: flex; }
+    .ua-lightbox img { max-width: 92vw; max-height: 88vh; cursor: zoom-in; transition: transform 0.2s ease; }
+    .ua-lightbox img.zoomed { transform: scale(2.5); cursor: zoom-out; }
+    .ua-lightbox-bar { position: fixed; top: 1rem; right: 1.2rem; display: flex; gap: 0.5rem; z-index: 4001; }
+
+    #authNotice { display: none; padding: 0.85rem 1.2rem; border-radius: 6px; margin-bottom: 1.25rem; font-size: 0.85rem; background: rgba(245, 158, 11, 0.13); border: 1px solid #F59E0B; color: #FCD34D; }
+    #authNotice a { color: var(--champagne-gold-light); }
+
+    @media (max-width: 1200px) {
+      .ua-split { grid-template-columns: 1fr; }
+      .ua-list { max-height: 420px; }
+    }
+    @media (max-width: 900px) {
+      .ua-cards { grid-template-columns: 1fr; }
+      .ua-detail-top, .ua-verify { grid-template-columns: 1fr; }
+      .ua-fact { grid-template-columns: 120px 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Sharpen filter used by the "Enhance" preview -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <filter id="sharpenFilter"><feConvolveMatrix order="3" kernelMatrix="0 -1 0 -1 5 -1 0 -1 0" preserveAlpha="true"/></filter>
+  </svg>
+
+  <!-- Ambient Architectural Atmosphere -->
+  <div class="sothebys-atmosphere">
+    <div class="sothebys-atmosphere-glow-1"></div>
+    <div class="sothebys-atmosphere-glow-2"></div>
+    <div class="sothebys-atmosphere-grid"></div>
+  </div>
+
+  <!-- Top Operator Status Bar -->
+  <div style="background: #001A33; border-bottom: 1px solid var(--sothebys-border-gold); padding: 0.75rem 2rem; position: sticky; top: 0; z-index: 1000;">
+    <div style="max-width: 1400px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem;">
+      <div style="display: flex; align-items: center; gap: 1rem;">
+        <div class="brand-emblem" style="width: 32px; height: 32px; font-size: 0.85rem;">
+          <i class="fa-solid fa-shield-halved"></i>
+        </div>
+        <div>
+          <span style="font-family: var(--font-serif); font-size: 1.1rem; font-weight: 700; color: #FFF;">PARK-ALERT Operator Terminal</span>
+          <span style="font-size: 0.7rem; color: var(--champagne-gold); margin-left: 0.5rem; text-transform: uppercase; letter-spacing: 0.1em;">&bull; UNREADABLE PLATE VERIFICATION</span>
+        </div>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 1.25rem;">
+        <div style="display: flex; align-items: center; gap: 0.65rem; background: rgba(11, 25, 44, 0.7); padding: 4px 12px; border-radius: 4px; border: 1px solid var(--sothebys-border);">
+          <span class="status-dot-pulse"></span>
+          <span id="topBarOfficerDisplay" style="font-size: 0.82rem; font-weight: 600; color: #FFF;">Officer on Duty</span>
+          <span style="color: var(--text-muted);">&bull;</span>
+          <span id="topBarAreaDisplay" style="font-family: var(--font-mono); font-size: 0.72rem; color: var(--champagne-gold);">Sector 01</span>
+        </div>
+
+        <button type="button" class="btn-sm-action btn-sothebys-outline" onclick="openVehicleModal()">
+          <i class="fa-solid fa-car me-1 text-gold"></i>Register Vehicle
+        </button>
+
+        <a href="/" class="btn-sm-action btn-sothebys-outline" style="text-decoration: none;">
+          <i class="fa-solid fa-house me-1"></i>Home
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dashboard Layout Wrapper: Sidebar + Content -->
+  <div class="dashboard-layout-wrapper">
+
+    <!-- LEFT-HAND SIDEBAR NAVIGATION -->
+    <aside class="sothebys-sidebar">
+      <div class="sidebar-brand-block">
+        <a href="/" class="sothebys-brand">
+          <div class="brand-emblem" style="width: 34px; height: 34px;">
+            <i class="fa-solid fa-shield-halved"></i>
+          </div>
+          <div class="brand-wordmark-wrap">
+            <span class="brand-wordmark" style="font-size: 1.2rem;">PARK-ALERT</span>
+            <span class="brand-tagline">Operator Console</span>
+          </div>
+        </a>
+      </div>
+
+      <div class="sidebar-officer-badge">
+        <div class="officer-avatar">
+          <i class="fa-solid fa-user-shield"></i>
+        </div>
+        <div class="officer-info-wrap">
+          <span class="officer-name" id="sidebarOfficerName">Officer on Duty</span>
+          <span class="officer-area" id="sidebarOfficerArea">Sector 01</span>
+        </div>
+      </div>
+
+      <ul class="sidebar-nav-list">
+        <li>
+          <a href="/" class="sidebar-nav-link">
+            <i class="fa-solid fa-video text-gold"></i>
+            <span>Live Surveillance HUD</span>
+          </a>
+        </li>
+        <li>
+          <a href="/unpaid" class="sidebar-nav-link">
+            <i class="fa-solid fa-circle-exclamation" style="color: var(--crimson);"></i>
+            <span>Unpaid Violations</span>
+          </a>
+        </li>
+        <li>
+          <a href="/paid" class="sidebar-nav-link">
+            <i class="fa-solid fa-circle-check" style="color: var(--emerald);"></i>
+            <span>Paid Violations</span>
+          </a>
+        </li>
+        <li>
+          <a href="/unreadable" class="sidebar-nav-link active">
+            <i class="fa-solid fa-triangle-exclamation" style="color: var(--amber);"></i>
+            <span>Unreadable Plate Alerts</span>
+            <span class="nav-badge" id="unreadableBadge" aria-label="Unacknowledged unreadable plate alerts">0</span>
+          </a>
+        </li>
+        <li>
+          <a class="sidebar-nav-link" onclick="openVehicleModal()">
+            <i class="fa-solid fa-id-card text-gold"></i>
+            <span>Register Vehicle Record</span>
+          </a>
+        </li>
+        <li>
+          <a href="/" class="sidebar-nav-link">
+            <i class="fa-solid fa-compass"></i>
+            <span>Public Overview</span>
+          </a>
+        </li>
+      </ul>
+
+      <div class="sidebar-footer-block">
+        <button type="button" class="btn-sidebar-logout" onclick="logoutOfficer()">
+          <i class="fa-solid fa-arrow-right-from-bracket me-1"></i>Logout Operator
+        </button>
+      </div>
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <main class="dashboard-content-main">
+
+      <div class="operator-top-banner">
+        <div>
+          <span class="tracking-luxury text-gold" style="font-size: 0.72rem; font-weight: 700;">ANPR EXCEPTION QUEUE</span>
+          <h1 style="font-family: var(--font-serif); font-size: 1.6rem; color: #FFF; margin: 2px 0 0;">
+            Unreadable Plate Alerts
+          </h1>
+          <span style="font-size: 0.8rem; color: var(--text-secondary);">Vehicles whose plate could not be read or matched during detection</span>
+        </div>
+        <div style="display: flex; align-items: center; gap: 1rem;">
+          <label class="ua-sound" title="Beep when a new unreadable-plate incident arrives">
+            <input type="checkbox" id="soundToggle" checked>
+            <i class="fa-solid fa-volume-high"></i> Sound
+          </label>
+          <span class="status-pill status-pill-live"><span class="status-dot-pulse"></span><span>Live Sync (2s)</span></span>
+          <button class="btn-sm-action btn-sothebys-outline" id="btnRefreshAlerts" onclick="manualRefreshIncidents()" title="Sync live alerts">
+            <i class="fa-solid fa-rotate me-1" id="refreshIncidentsIcon"></i>Refresh
+          </button>
+        </div>
+      </div>
+
+      <div id="authNotice">
+        <i class="fa-solid fa-lock me-1"></i>You are not signed in. You can review incidents, but acknowledging needs an officer login.
+        <a href="/">Sign in from the home page</a>.
+      </div>
+
+      <!-- 3 Category summary cards -->
+      <div class="ua-cards">
+        <button type="button" class="ua-card no-plate" data-cat="no_plate" onclick="setCategory('no_plate', true)">
+          <span class="ua-card-icon"><i class="fa-solid fa-ban"></i></span>
+          <span>
+            <span class="ua-card-label">No Plate Number</span><br>
+            <span class="ua-card-count" id="cardCountNoPlate">0</span>
+          </span>
+          <i class="fa-solid fa-chevron-right ua-card-chevron"></i>
+        </button>
+        <button type="button" class="ua-card blurry" data-cat="blurry" onclick="setCategory('blurry', true)">
+          <span class="ua-card-icon"><i class="fa-solid fa-expand"></i></span>
+          <span>
+            <span class="ua-card-label">Blurry Plate Number</span><br>
+            <span class="ua-card-count" id="cardCountBlurry">0</span>
+          </span>
+          <i class="fa-solid fa-chevron-right ua-card-chevron"></i>
+        </button>
+        <button type="button" class="ua-card wrong" data-cat="wrong" onclick="setCategory('wrong', true)">
+          <span class="ua-card-icon"><i class="fa-solid fa-triangle-exclamation"></i></span>
+          <span>
+            <span class="ua-card-label">Unreadable</span><br>
+            <span class="ua-card-count" id="cardCountWrong">0</span>
+          </span>
+          <i class="fa-solid fa-chevron-right ua-card-chevron"></i>
+        </button>
+      </div>
+
+      <!-- Filter tabs + status dropdown -->
+      <div class="ua-filter-bar">
+        <div class="ua-tabs" role="tablist">
+          <button type="button" class="ua-tab active" data-tab="all" onclick="setCategory('all')">All (<span id="tabCountAll">0</span>)</button>
+          <button type="button" class="ua-tab" data-tab="no_plate" onclick="setCategory('no_plate')">No Plate (<span id="tabCountNoPlate">0</span>)</button>
+          <button type="button" class="ua-tab" data-tab="blurry" onclick="setCategory('blurry')">Blurry (<span id="tabCountBlurry">0</span>)</button>
+          <button type="button" class="ua-tab" data-tab="wrong" onclick="setCategory('wrong')">Unreadable (<span id="tabCountWrong">0</span>)</button>
+        </div>
+        <div class="ua-status-wrap">
+          <label for="statusFilter">Status</label>
+          <select id="statusFilter" class="sothebys-field-select" onchange="setStatus(this.value)">
+            <option value="">All</option>
+            <option>Pending</option>
+            <option>Under Review</option>
+            <option>Verified</option>
+            <option>Requires Further Investigation</option>
+            <option>Resolved</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Master / detail -->
+      <div class="ua-split">
+
+        <!-- LEFT: incident list -->
+        <section class="ua-panel" aria-label="Incident list">
+          <div class="ua-search">
+            <div class="search-input-wrap">
+              <i class="fa-solid fa-magnifying-glass search-input-icon"></i>
+              <input type="search" id="incidentSearch" class="sothebys-search-input" placeholder="Search Incident ID (PA-12) or Track ID..." autocomplete="off">
+            </div>
+          </div>
+          <div class="ua-list" id="incidentList">
+            <div class="ua-empty"><i class="fa-solid fa-circle-notch fa-spin text-gold me-2"></i>Loading incidents...</div>
+          </div>
+        </section>
+
+        <!-- RIGHT: details & verification -->
+        <section class="ua-panel" aria-label="Incident details and verification">
+          <div class="ua-panel-head">
+            <div class="ua-panel-title"><i class="fa-solid fa-file-circle-check text-gold"></i>Incident Details &amp; Verification</div>
+            <span class="ua-incident-chip" id="detailIncidentChip">No incident selected</span>
+          </div>
+          <div id="incidentDetail">
+            <div class="ua-empty"><i class="fa-solid fa-hand-pointer text-gold me-2"></i>Select an incident from the list to review its evidence.</div>
+          </div>
+        </section>
+
+      </div>
+    </main>
+  </div>
+
+  <!-- Evidence lightbox (zoom) -->
+  <div class="ua-lightbox" id="evidenceLightbox" role="dialog" aria-label="Evidence zoom">
+    <div class="ua-lightbox-bar">
+      <button type="button" class="ua-icon-btn" id="lightboxEnhance" title="Toggle enhance"><i class="fa-solid fa-wand-magic-sparkles"></i></button>
+      <button type="button" class="ua-icon-btn" id="lightboxClose" title="Close"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <img id="lightboxImg" alt="Evidence enlarged">
+  </div>
+
+  <!-- REGISTER VEHICLE RECORD MODAL -->
+  <div class="sothebys-modal-backdrop" id="vehicleModalBackdrop">
+    <div class="sothebys-modal-box modal-wide">
+      <div class="sothebys-modal-header">
+        <div>
+          <span class="tracking-luxury text-gold" style="font-size: 0.68rem; font-weight: 700;">CENTRAL DATABASE REGISTRY</span>
+          <h3 class="sothebys-modal-title">Manual Vehicle Registration &amp; Registry Review</h3>
+        </div>
+        <button type="button" class="sothebys-modal-close" onclick="closeVehicleModal()">&times;</button>
+      </div>
+
+      <div class="sothebys-modal-body">
+        <p style="font-size: 0.82rem; color: var(--text-secondary); margin-bottom: 1.5rem;">
+          Map an Indian registration plate number directly to its Owner Name, Contact Email, and Phone Number in <code>database/no_parking.db</code>. When EasyOCR detects this vehicle, warning emails and e-Challans are automatically dispatched to this address.
+        </p>
+
+        <div id="vehicleModalAlert" style="display: none; padding: 0.75rem 1rem; border-radius: 4px; margin-bottom: 1.25rem; font-size: 0.85rem;"></div>
+
+        <form id="vehicleRegForm" onsubmit="handleVehicleRegSubmit(event)" style="background: rgba(4, 14, 28, 0.6); padding: 1.25rem; border: 1px solid var(--sothebys-border); border-radius: 6px; margin-bottom: 1.75rem;">
+          <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 1rem;">
+            <div class="sothebys-field-group" style="margin-bottom: 0;">
+              <label class="sothebys-field-label">License Plate Number *</label>
+              <input type="text" id="regPlate" class="sothebys-field-input" placeholder="e.g. KA 74 A 0929 or KA28W5310" required>
+            </div>
+            <div class="sothebys-field-group" style="margin-bottom: 0;">
+              <label class="sothebys-field-label">Registered Owner Full Name *</label>
+              <input type="text" id="regOwner" class="sothebys-field-input" placeholder="e.g. Anil Patel" required>
+            </div>
+            <div class="sothebys-field-group" style="margin-bottom: 0;">
+              <label class="sothebys-field-label">Contact Email (Notice Recipient) *</label>
+              <input type="email" id="regEmail" class="sothebys-field-input" placeholder="owner@example.com" required>
+            </div>
+            <div class="sothebys-field-group" style="margin-bottom: 0;">
+              <label class="sothebys-field-label">Contact Phone Number (Optional)</label>
+              <input type="tel" id="regPhone" class="sothebys-field-input" placeholder="+91 98765 43210">
+            </div>
+          </div>
+
+          <button type="submit" id="btnSaveVehicle" class="btn-sothebys-gold" style="margin-top: 1rem; width: 100%; justify-content: center;">
+            <i class="fa-solid fa-floppy-disk me-2"></i>Save Vehicle Record to Database
+          </button>
+        </form>
+
+        <div>
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem;">
+            <h4 style="font-family: var(--font-serif); font-size: 1.05rem; color: #FFF;">Registered Vehicles in Database</h4>
+            <input type="search" id="vehicleFilterInput" placeholder="Filter plate or owner..." oninput="filterVehiclesList()" class="sothebys-search-input" style="width: 220px; padding: 0.4rem 0.8rem; font-size: 0.78rem;">
+          </div>
+
+          <div style="max-height: 220px; overflow-y: auto; border: 1px solid var(--sothebys-border); border-radius: 4px;">
+            <table class="sothebys-table" style="font-size: 0.78rem;">
+              <thead>
+                <tr>
+                  <th style="padding: 0.6rem 0.8rem;">Plate</th>
+                  <th style="padding: 0.6rem 0.8rem;">Owner Name</th>
+                  <th style="padding: 0.6rem 0.8rem;">Email Address</th>
+                  <th style="padding: 0.6rem 0.8rem;">Phone</th>
+                </tr>
+              </thead>
+              <tbody id="registeredVehiclesBody">
+                <tr>
+                  <td colspan="4" class="table-empty-message" style="padding: 1.5rem;">
+                    <i class="fa-solid fa-circle-notch fa-spin text-gold me-2"></i>Querying registered vehicles...
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /* ----------------------------------------------------------------------
+       Constants & state
+       ---------------------------------------------------------------------- */
+    const AUTH_KEY = 'parkAlertAuth_v2';
+    const REFRESH_MS = 2000;
+    const SOUND_KEY = 'parkAlertUnreadableSound';
+    const DECISION_CORRECT = 'Correct plate number identified';
+    const PLATE_RE = /^([A-Z]{2}[0-9]{1,2}[A-Z]{0,3}[0-9]{1,5}|[0-9]{2}BH[0-9]{4}[A-Z]{1,2})$/;
+    const REMARKS_MAX = 200;
+
+    const CATEGORY_CLASS = {
+      'No Plate Number': 'cat-no-plate',
+      'Blurry Plate Number': 'cat-blurry',
+      'Unreadable': 'cat-wrong'
+    };
+    const CATEGORY_ICON = {
+      'No Plate Number': 'fa-ban',
+      'Blurry Plate Number': 'fa-expand',
+      'Unreadable': 'fa-triangle-exclamation'
+    };
+    const STATUS_CLASS = {
+      'Pending': 'pill-pending',
+      'Under Review': 'pill-review',
+      'Verified': 'pill-verified',
+      'Requires Further Investigation': 'pill-investigate',
+      'Resolved': 'pill-resolved'
+    };
+    const CONTACT_CLASS = {
+      'Owner Identified': 'contact-owner',
+      'Awaiting Manual Identification': 'contact-await',
+      'Not Eligible - Owner Unidentified': 'contact-none',
+      'Follow-up Required': 'contact-follow',
+      'Notice Sent': 'contact-sent'
+    };
+
+    const state = {
+      category: 'all',
+      status: '',
+      search: '',
+      incidents: [],
+      counts: { no_plate: 0, blurry: 0, wrong: 0, total: 0, pending: 0 },
+      options: {},
+      selectedId: null,
+      selected: null,
+      drafts: {},
+      message: null,       // { id, type, text }
+      saving: false,
+      thumbIndex: 0,
+      enhance: false,
+      lastPending: null,
+      detailSig: ''
+    };
+    let reqToken = 0;
+    let auth = null;
+
+    /* ----------------------------------------------------------------------
+       Helpers
+       ---------------------------------------------------------------------- */
+    function escapeHtml(val) {
+      return String(val ?? '')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+    function $(id) { return document.getElementById(id); }
+
+    function getAuth() {
+      try { const raw = localStorage.getItem(AUTH_KEY); return raw ? JSON.parse(raw) : null; }
+      catch (e) { return null; }
+    }
+    function isLoggedIn() { return !!(auth && auth.isLoggedIn); }
+
+    function formatTimestamp(val) {
+      if (!val) return '—';
+      const d = new Date(String(val).replace(' ', 'T'));
+      if (isNaN(d.getTime())) return escapeHtml(val);
+      return d.toLocaleString('en-IN', {
+        day: '2-digit', month: 'short', year: 'numeric',
+        hour: '2-digit', minute: '2-digit', second: '2-digit'
+      });
+    }
+
+    function sectorParam() {
+      return (auth && auth.officerArea) ? 'sector=' + encodeURIComponent(auth.officerArea) : '';
+    }
+
+    function categoryBadge(cat) {
+      return `<span class="ua-badge ${CATEGORY_CLASS[cat] || 'cat-no-plate'}">${escapeHtml(cat)}</span>`;
+    }
+    function statusPill(st) {
+      return `<span class="ua-badge ${STATUS_CLASS[st] || 'pill-pending'}">${escapeHtml(st)}</span>`;
+    }
+    function contactBadge(ct) {
+      return `<span class="ua-badge ${CONTACT_CLASS[ct] || 'contact-none'}">${escapeHtml(ct)}</span>`;
+    }
+
+    function initOfficerHeader() {
+      auth = getAuth();
+      if (auth) {
+        const off = auth.officerName || 'Officer on Duty';
+        const area = auth.officerArea || 'Sector 01';
+        $('topBarOfficerDisplay').innerText = off;
+        $('topBarAreaDisplay').innerText = area;
+        $('sidebarOfficerName').innerText = off;
+        $('sidebarOfficerArea').innerText = area;
+      }
+      $('authNotice').style.display = isLoggedIn() ? 'none' : 'block';
+    }
+
+    // The browser keeps the officer login in localStorage; tell the server who is signed in
+    // (needed after a server restart) so Acknowledge Incident can record the officer.
+    function syncOfficerWithServer() {
+      if (!auth || !auth.officerEmail) return;
+      fetch('/api/sync_officer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: auth.officerName || '', email: auth.officerEmail, sector: auth.officerArea || '' })
+      }).catch(() => {});
+    }
+
+    function logoutOfficer() {
+      localStorage.setItem('parkAlertLoggedOut', 'true');
+      localStorage.removeItem(AUTH_KEY);
+      fetch('/api/logout', { method: 'POST' }).catch(() => {}).finally(() => {
+        window.location.href = '/';
+      });
+    }
+
+    /* ----------------------------------------------------------------------
+       Sound: Distinct warning beep when an unreadable plate is detected/arrived
+       ---------------------------------------------------------------------- */
+    let audioCtx = null;
+    function ensureAudio() {
+      try {
+        const Ctor = window.AudioContext || window.webkitAudioContext;
+        if (!Ctor) return null;
+        if (!audioCtx) audioCtx = new Ctor();
+        if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+        return audioCtx;
+      } catch (e) { return null; }
+    }
+    document.addEventListener('click', () => { ensureAudio(); }, { passive: true });
+    document.addEventListener('keydown', () => { ensureAudio(); }, { passive: true });
+
+    function playArrivalChime() {
+      if (!soundOn()) return;
+      const ctx = ensureAudio();
+      if (!ctx) return;
+
+      const triggerTone = () => {
+        try {
+          const now = ctx.currentTime;
+          // Alert Tone 1: 880Hz (A5)
+          const osc1 = ctx.createOscillator();
+          const gain1 = ctx.createGain();
+          osc1.type = 'triangle';
+          osc1.frequency.setValueAtTime(880, now);
+          gain1.gain.setValueAtTime(0.001, now);
+          gain1.gain.linearRampToValueAtTime(0.42, now + 0.03);
+          gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+          osc1.connect(gain1); gain1.connect(ctx.destination);
+          osc1.start(now); osc1.stop(now + 0.24);
+
+          // Alert Tone 2: 1175Hz (D6)
+          const osc2 = ctx.createOscillator();
+          const gain2 = ctx.createGain();
+          osc2.type = 'triangle';
+          osc2.frequency.setValueAtTime(1174.66, now + 0.14);
+          gain2.gain.setValueAtTime(0.001, now + 0.14);
+          gain2.gain.linearRampToValueAtTime(0.48, now + 0.17);
+          gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+          osc2.connect(gain2); gain2.connect(ctx.destination);
+          osc2.start(now + 0.14); osc2.stop(now + 0.45);
+        } catch (e) {
+          console.warn('Audio chime error:', e);
+        }
+      };
+
+      if (ctx.state === 'suspended') {
+        ctx.resume().then(triggerTone).catch(triggerTone);
+      } else {
+        triggerTone();
+      }
+    }
+
+    function playBeep() { playArrivalChime(); }
+    function soundOn() { return $('soundToggle').checked; }
+
+    let beepTimer = null;
+    function startBeeping() {
+      if (beepTimer !== null || !soundOn()) return;
+      playArrivalChime();
+      beepTimer = setInterval(playArrivalChime, 2000);
+    }
+    function stopBeeping() {
+      if (beepTimer !== null) { clearInterval(beepTimer); beepTimer = null; }
+    }
+
+    /* ----------------------------------------------------------------------
+       Data loading
+       ---------------------------------------------------------------------- */
+    async function loadIncidents() {
+      const token = ++reqToken;
+      const params = [];
+      const sp = sectorParam();
+      if (sp) params.push(sp);
+      if (state.category !== 'all') params.push('category=' + encodeURIComponent(state.category));
+      if (state.status) params.push('status=' + encodeURIComponent(state.status));
+      if (state.search) params.push('search=' + encodeURIComponent(state.search));
+
+      try {
+        const res = await fetch('/api/unreadable_incidents' + (params.length ? '?' + params.join('&') : ''), { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        if (token !== reqToken) return;   // a newer request superseded this one
+
+        state.incidents = data.incidents || [];
+        state.counts = data.counts || state.counts;
+        state.options = data.decision_options || state.options;
+
+        // First successful load only sets the baseline (no beep on page load or refresh).
+        // Later: beep only when the server's pending count rises. Filters never trigger it.
+        const arrived = state.lastPending !== null && state.counts.pending > state.lastPending;
+        if (arrived && soundOn()) startBeeping();
+        if (state.counts.pending === 0) stopBeeping();
+        state.lastPending = state.counts.pending;
+
+        // Keep the selection inside the current filter. If the filter hides the selected incident,
+        // drop it and select the first visible one, so an excluded category is never shown.
+        const fresh = state.selectedId !== null ? state.incidents.find(i => i.id === state.selectedId) : null;
+        if (fresh) {
+          state.selected = fresh;
+        } else {
+          state.selectedId = null;
+          state.selected = null;
+          state.detailSig = null;
+          if (state.incidents.length) selectIncident(state.incidents[0].id, true);
+        }
+
+        renderCounts();
+        renderList();
+        renderDetail(false);
+      } catch (err) {
+        console.warn('Could not load unreadable incidents:', err);
+        if (!state.incidents.length) {
+          $('incidentList').innerHTML = '<div class="ua-empty">Could not load incidents. Retrying...</div>';
+        }
+      }
+    }
+
+    /* ----------------------------------------------------------------------
+       Filters
+       ---------------------------------------------------------------------- */
+    function setCategory(key, toggle) {
+      state.category = (toggle && state.category === key) ? 'all' : key;
+      document.querySelectorAll('.ua-tab').forEach(t => t.classList.toggle('active', t.dataset.tab === state.category));
+      document.querySelectorAll('.ua-card').forEach(c => c.classList.toggle('active', c.dataset.cat === state.category));
+      loadIncidents();
+    }
+    function setStatus(value) {
+      state.status = value;
+      loadIncidents();
+    }
+    let searchTimer = null;
+    $('incidentSearch').addEventListener('input', (e) => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => { state.search = e.target.value.trim(); loadIncidents(); }, 300);
+    });
+
+    /* ----------------------------------------------------------------------
+       Rendering: counts, list
+       ---------------------------------------------------------------------- */
+    function renderCounts() {
+      const c = state.counts;
+      $('cardCountNoPlate').innerText = c.no_plate;
+      $('cardCountBlurry').innerText = c.blurry;
+      $('cardCountWrong').innerText = c.wrong;
+      $('tabCountAll').innerText = c.total;
+      $('tabCountNoPlate').innerText = c.no_plate;
+      $('tabCountBlurry').innerText = c.blurry;
+      $('tabCountWrong').innerText = c.wrong;
+      const badge = $('unreadableBadge');
+      badge.innerText = c.pending > 99 ? '99+' : c.pending;
+      badge.classList.toggle('has-items', c.pending > 0);
+    }
+
+    function renderList() {
+      const box = $('incidentList');
+      if (!state.incidents.length) {
+        const filtered = state.category !== 'all' || state.status || state.search;
+        box.innerHTML = `<div class="ua-empty"><i class="fa-solid ${filtered ? 'fa-magnifying-glass' : 'fa-circle-check text-emerald'} me-2"></i>${
+          filtered ? 'No incidents match the current filters.' : 'No unreadable-plate incidents on record.'}</div>`;
+        return;
+      }
+      const scrollTop = box.scrollTop;
+      box.innerHTML = state.incidents.map(i => {
+        const thumb = i.evidence_url
+          ? `<img src="${escapeHtml(i.evidence_url)}" alt="" loading="lazy" onerror="this.parentNode.innerHTML='<i class=&quot;fa-solid fa-image&quot;></i>'">`
+          : '<i class="fa-solid fa-image"></i>';
+        return `
+          <div class="ua-item ${i.id === state.selectedId ? 'selected' : ''}" data-id="${i.id}" role="button" tabindex="0">
+            <div class="ua-thumb">${thumb}</div>
+            <div class="ua-item-body">
+              <div class="ua-item-top">
+                <span class="ua-item-id">${escapeHtml(i.incident_id)}</span>
+                ${categoryBadge(i.category)}
+                ${statusPill(i.incident_status)}
+              </div>
+              <div class="ua-item-meta">
+                <span>${escapeHtml(i.vehicle_type)}</span><span class="sep">|</span><span>Track #${escapeHtml(i.track_id ?? '—')}</span>
+              </div>
+              <div class="ua-item-time"><i class="fa-regular fa-clock me-1"></i>${formatTimestamp(i.timestamp)}</div>
+            </div>
+          </div>`;
+      }).join('');
+      box.scrollTop = scrollTop;
+    }
+
+    $('incidentList').addEventListener('click', (e) => {
+      const item = e.target.closest('.ua-item');
+      if (item) selectIncident(Number(item.dataset.id), false);
+    });
+    $('incidentList').addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const item = e.target.closest('.ua-item');
+      if (item) { e.preventDefault(); selectIncident(Number(item.dataset.id), false); }
+    });
+
+    function selectIncident(id, silent) {
+      const inc = state.incidents.find(i => i.id === id);
+      if (!inc) return;
+      if (state.selectedId !== id) { state.thumbIndex = 0; state.message = null; }
+      state.selectedId = id;
+      state.selected = inc;
+      if (!silent) {
+        document.querySelectorAll('.ua-item').forEach(el => el.classList.toggle('selected', Number(el.dataset.id) === id));
+        renderDetail(true);
+      }
+    }
+
+    /* ----------------------------------------------------------------------
+       Rendering: detail & verification panel
+       ---------------------------------------------------------------------- */
+    function getDraft(inc) {
+      if (!state.drafts[inc.id]) {
+        state.drafts[inc.id] = {
+          decision: inc.verification_decision || '',
+          plate: inc.manual_plate_number || '',
+          remarks: inc.officer_remarks || ''
+        };
+      }
+      return state.drafts[inc.id];
+    }
+
+    function evidenceImages(inc) {
+      const list = [];
+      if (inc.evidence_url) list.push({ url: inc.evidence_url, label: 'Plate crop' });
+      if (inc.full_evidence_url && inc.full_evidence_url !== inc.evidence_url) list.push({ url: inc.full_evidence_url, label: 'Full vehicle' });
+      return list;
+    }
+
+    function optionEffect(opt) {
+      if (opt.contact) return `→ ${opt.status} · ${opt.contact}`;
+      return `→ ${opt.status} · ${'Owner Identified if the plate is registered, otherwise Awaiting Manual Identification'}`;
+    }
+
+    function renderDetail(force) {
+      const inc = state.selected;
+      const host = $('incidentDetail');
+      if (!inc) {
+        $('detailIncidentChip').innerText = '';
+        host.innerHTML = '<div class="ua-empty">No incident selected.</div>';
+        return;
+      }
+      $('detailIncidentChip').innerText = 'Incident ID: ' + inc.incident_id;
+
+      const sig = JSON.stringify([inc, state.message, state.saving, state.thumbIndex, state.enhance]);
+      if (!force && sig === state.detailSig) return;
+      state.detailSig = sig;
+
+      const draft = getDraft(inc);
+      const images = evidenceImages(inc);
+      const idx = Math.min(state.thumbIndex, Math.max(images.length - 1, 0));
+      const main = images[idx];
+      const options = state.options[inc.category] || [];
+      const locked = inc.incident_status === 'Resolved';
+      const showPlate = draft.decision === DECISION_CORRECT;
+
+      const evidenceHtml = main ? `
+        <div class="ua-evidence-frame">
+          <img id="evidenceMain" class="${state.enhance ? 'enhanced' : ''}" src="${escapeHtml(main.url)}" alt="Evidence snapshot" data-action="zoom"
+               onerror="this.outerHTML='<div class=&quot;ua-no-evidence&quot;><i class=&quot;fa-solid fa-image fa-2x&quot;></i><br>Snapshot file not found</div>'">
+          <div class="ua-evidence-tools">
+            <button type="button" class="ua-icon-btn ${state.enhance ? 'on' : ''}" data-action="enhance" title="Enhance preview"><i class="fa-solid fa-wand-magic-sparkles"></i></button>
+            <button type="button" class="ua-icon-btn" data-action="zoom" title="Zoom"><i class="fa-solid fa-magnifying-glass-plus"></i></button>
+          </div>
+        </div>
+        ${images.length > 1 ? `<div class="ua-thumbs">${images.map((im, n) => `
+          <button type="button" class="ua-thumb-btn ${n === idx ? 'active' : ''}" data-action="thumb" data-index="${n}" title="${escapeHtml(im.label)}"><img src="${escapeHtml(im.url)}" alt=""></button>`).join('')}</div>` : ''}
+        <div class="ua-thumb-label">${escapeHtml(main.label)} ${state.enhance ? '· enhanced preview' : ''}</div>`
+        : `<div class="ua-evidence-frame"><div class="ua-no-evidence"><i class="fa-solid fa-image fa-2x"></i><br>No snapshot saved for this incident</div></div>`;
+
+      const ocrHtml = inc.original_ocr_text
+        ? `<span class="ua-ocr">${escapeHtml(inc.original_ocr_text)}</span>`
+        : '<span class="ua-ocr-none">Nothing read by OCR</span>';
+
+      const manualRow = inc.manual_plate_number
+        ? `<div class="ua-fact"><dt>Manual Plate Entry</dt><dd><span class="sothebys-plate-badge"><span class="plate-country-code">IND</span>${escapeHtml(inc.manual_plate_number)}</span></dd></div>`
+        : '';
+
+      const auditNote = inc.verified_by
+        ? `<div class="ua-audit-note"><i class="fa-solid fa-clipboard-check me-1 text-gold"></i>Last acknowledged by <strong>${escapeHtml(inc.verified_by)}</strong> on ${formatTimestamp(inc.verified_at)}: <strong>${escapeHtml(inc.verification_decision || '—')}</strong>. Acknowledging records the verification only; no notice is sent to the vehicle owner.</div>`
+        : '';
+
+      const radios = options.map(opt => `
+        <label class="verify-option ${draft.decision === opt.value ? 'selected' : ''}">
+          <input type="radio" name="decision" value="${escapeHtml(opt.value)}" ${draft.decision === opt.value ? 'checked' : ''} ${locked ? 'disabled' : ''}>
+          <span><span class="verify-option-label">${escapeHtml(opt.value)}</span><span class="verify-option-effect">${escapeHtml(optionEffect(opt))}</span></span>
+        </label>`).join('');
+
+      const msg = state.message && state.message.id === inc.id
+        ? `<div class="ua-msg ${state.message.type}"><i class="fa-solid ${state.message.type === 'ok' ? 'fa-circle-check' : state.message.type === 'err' ? 'fa-circle-xmark' : 'fa-circle-info'} mt-1"></i><span>${escapeHtml(state.message.text)}</span></div>`
+        : '';
+
+      host.innerHTML = `
+        <form class="ua-detail-body" id="ackForm" novalidate>
+          <div class="ua-detail-top">
+            <div>${evidenceHtml}</div>
+            <div class="ua-facts">
+              <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">${categoryBadge(inc.category)}${statusPill(inc.incident_status)}</div>
+              <dl class="ua-fact-grid">
+                <div class="ua-fact"><dt>Vehicle Type</dt><dd>${escapeHtml(inc.vehicle_type)}</dd></div>
+                <div class="ua-fact"><dt>Tracking ID</dt><dd>TRK-${escapeHtml(inc.track_id ?? '—')}</dd></div>
+                <div class="ua-fact"><dt>Violation Time</dt><dd>${formatTimestamp(inc.timestamp)}${inc.duration_sec != null ? ` <span class="ua-code">${escapeHtml(inc.duration_sec)}s parked at detection</span>` : ''}</dd></div>
+                <div class="ua-fact"><dt>Category</dt><dd>${escapeHtml(inc.category)}</dd></div>
+                <div class="ua-fact"><dt>Diagnostic Reason</dt><dd>${escapeHtml(inc.reason_label)}<span class="ua-code">${escapeHtml(inc.reason)}</span></dd></div>
+                <div class="ua-fact"><dt>Original OCR Text</dt><dd>${ocrHtml}</dd></div>
+                ${manualRow}
+                <div class="ua-fact"><dt>Contact / Notice Status</dt><dd>${contactBadge(inc.contact_status)}</dd></div>
+              </dl>
+              ${auditNote}
+            </div>
+          </div>
+
+          <!-- Quick Plate Identification & Direct Notice Dispatch -->
+          <div class="ua-quick-verify-banner" style="background: rgba(197, 168, 128, 0.08); border: 1px solid var(--sothebys-border-gold); border-radius: 6px; padding: 0.85rem 1.1rem; margin-top: 0.5rem; display: flex; align-items: center; justify-content: space-between; gap: 0.9rem; flex-wrap: wrap;">
+            <div style="display: flex; align-items: center; gap: 0.6rem; flex: 1; min-width: 260px;">
+              <i class="fa-solid fa-camera-retro text-gold" style="font-size: 1.1rem;"></i>
+              <input type="text" id="quickPlateInput" class="sothebys-field-input" maxlength="14" autocomplete="off"
+                     placeholder="Enter plate from photo (e.g. KA71M0929)" value="${escapeHtml(draft.plate)}"
+                     style="font-family: var(--font-mono); font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; width: 100%;"
+                     ${locked ? 'disabled' : ''}>
+            </div>
+            <button type="button" class="btn-sothebys-gold" id="btnQuickVerify" data-action="quick-verify"
+                    style="white-space: nowrap; padding: 0.6rem 1.25rem; font-size: 0.82rem; font-weight: 700;"
+                    ${locked ? 'disabled' : ''}>
+              <i class="fa-solid fa-paper-plane me-1"></i> VERIFY &amp; SEND NOTICE
+            </button>
+          </div>
+
+          <div class="ua-verify">
+            <div>
+              <div class="ua-section-title"><i class="fa-solid fa-list-check text-gold"></i>Verification &amp; Action</div>
+              <div class="verify-options" role="radiogroup" aria-label="Verification outcome">${radios}</div>
+
+              <div class="ua-plate-group" id="manualPlateGroup" ${showPlate ? '' : 'hidden'}>
+                <label class="sothebys-field-label" for="manualPlate">Correct Plate Number *</label>
+                <input type="text" id="manualPlate" class="sothebys-field-input" maxlength="14" autocomplete="off"
+                       placeholder="e.g. KA71M0929" value="${escapeHtml(draft.plate)}" ${locked ? 'disabled' : ''}>
+                <div class="ua-field-hint" id="plateHint">Format: 2 letters, 1–2 digits, 1–2 letters, 4 digits.</div>
+              </div>
+            </div>
+
+            <div>
+              <div class="ua-section-title"><i class="fa-solid fa-pen-to-square text-gold"></i>Officer Remarks</div>
+              <textarea id="officerRemarks" class="sothebys-field-input ua-remarks" maxlength="${REMARKS_MAX}"
+                        placeholder="Enter verification remarks..." ${locked ? 'disabled' : ''}>${escapeHtml(draft.remarks)}</textarea>
+              <div class="ua-remarks-count" id="remarksCount">${draft.remarks.length}/${REMARKS_MAX}</div>
+            </div>
+          </div>
+
+          ${msg}
+
+          <div class="ua-actions">
+            <div style="display:flex; gap:0.6rem; flex-wrap:wrap;">
+              ${main ? `<a class="btn-sm-action btn-sothebys-outline" href="${escapeHtml(main.url)}" download><i class="fa-solid fa-download"></i>Download Evidence</a>` : ''}
+            </div>
+            <button type="submit" id="ackButton" class="btn-sothebys-gold" ${(state.saving || locked) ? 'disabled' : ''}>
+              ${state.saving
+                ? '<i class="fa-solid fa-circle-notch fa-spin"></i>Saving...'
+                : locked ? '<i class="fa-solid fa-lock"></i>Resolved' : '<i class="fa-solid fa-circle-check"></i>Acknowledge Incident'}
+            </button>
+          </div>
+        </form>`;
+
+      if (showPlate) updatePlateHint();
+    }
+
+    /* ----------------------------------------------------------------------
+       Detail panel events (delegated: the panel is re-rendered)
+       ---------------------------------------------------------------------- */
+    function updatePlateHint() {
+      const input = $('manualPlate'); const hint = $('plateHint');
+      if (!input || !hint) return;
+      const clean = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (!clean) { hint.className = 'ua-field-hint'; hint.innerText = 'Format: 2 letters, 1–2 digits, 1–2 letters, 4 digits.'; return; }
+      if (PLATE_RE.test(clean)) { hint.className = 'ua-field-hint ok'; hint.innerText = '✓ Valid registration format: ' + clean; }
+      else { hint.className = 'ua-field-hint bad'; hint.innerText = 'Not a valid Indian registration format yet (e.g. KA71M0929).'; }
+    }
+
+    const detailHost = $('incidentDetail');
+
+    detailHost.addEventListener('change', (e) => {
+      if (e.target.name !== 'decision' || !state.selected) return;
+      const draft = getDraft(state.selected);
+      draft.decision = e.target.value;
+      detailHost.querySelectorAll('.verify-option').forEach(l => l.classList.toggle('selected', l.contains(e.target)));
+      const group = $('manualPlateGroup');
+      group.hidden = draft.decision !== DECISION_CORRECT;
+      if (!group.hidden) { updatePlateHint(); $('manualPlate').focus(); }
+    });
+
+    detailHost.addEventListener('input', (e) => {
+      if (!state.selected) return;
+      const draft = getDraft(state.selected);
+      if (e.target.id === 'manualPlate' || e.target.id === 'quickPlateInput') {
+        e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9 -]/g, '');
+        draft.plate = e.target.value;
+        const other = e.target.id === 'quickPlateInput' ? $('manualPlate') : $('quickPlateInput');
+        if (other) other.value = e.target.value;
+        updatePlateHint();
+      } else if (e.target.id === 'officerRemarks') {
+        draft.remarks = e.target.value;
+        const counter = $('remarksCount');
+        counter.innerText = `${e.target.value.length}/${REMARKS_MAX}`;
+        counter.classList.toggle('full', e.target.value.length >= REMARKS_MAX);
+      }
+    });
+
+    detailHost.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-action]');
+      if (!btn) return;
+      const action = btn.dataset.action;
+      if (action === 'quick-verify') {
+        const inc = state.selected;
+        if (!inc) return;
+        const qInput = $('quickPlateInput');
+        let plateVal = (qInput ? qInput.value : '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        plateVal = plateVal.replace(/O(?=\d{3}$)/, '0');
+        if (qInput) qInput.value = plateVal;
+        if (!plateVal) {
+          alert('Please enter a license plate number from the photo.');
+          if (qInput) qInput.focus();
+          return;
+        }
+        if (!PLATE_RE.test(plateVal)) {
+          alert('Please enter a valid vehicle registration number (e.g. KA71M0929). Any valid Indian vehicle plate can be entered.');
+          if (qInput) qInput.focus();
+          return;
+        }
+        const draft = getDraft(inc);
+        draft.decision = DECISION_CORRECT;
+        draft.plate = plateVal;
+        acknowledgeIncident();
+        return;
+      }
+      if (action === 'thumb') { state.thumbIndex = Number(btn.dataset.index); renderDetail(true); }
+      else if (action === 'enhance') { state.enhance = !state.enhance; renderDetail(true); }
+      else if (action === 'zoom') { openLightbox(); }
+    });
+
+    detailHost.addEventListener('submit', (e) => {
+      e.preventDefault();
+      acknowledgeIncident();
+    });
+
+    /* ----------------------------------------------------------------------
+       Acknowledge Incident. Server side: a registered manual plate writes the violation row and
+       dispatches the warning e-mail with the evidence snapshot; other options only record the verification.
+       ---------------------------------------------------------------------- */
+    async function acknowledgeIncident() {
+      const inc = state.selected;
+      if (!inc || state.saving) return;
+      const draft = getDraft(inc);
+      const fail = (text) => { state.message = { id: inc.id, type: 'err', text }; renderDetail(true); };
+
+      if (!isLoggedIn()) return fail('Sign in as an officer (home page) before acknowledging incidents.');
+      if (!draft.decision) return fail('Select a verification option first.');
+      if ((draft.remarks || '').length > REMARKS_MAX) return fail(`Officer remarks are limited to ${REMARKS_MAX} characters.`);
+
+      let plate = '';
+      if (draft.decision === DECISION_CORRECT) {
+        plate = (draft.plate || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        plate = plate.replace(/O(?=\d{3}$)/, '0');
+        if (!PLATE_RE.test(plate)) return fail('Enter a valid vehicle registration number (e.g. KA71M0929).');
+      }
+
+      state.saving = true;
+      state.message = null;
+      renderDetail(true);
+
+      const sp = sectorParam();
+      try {
+        const res = await fetch(`/api/acknowledge_incident/${encodeURIComponent(inc.id)}${sp ? '?' + sp : ''}`, {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify({
+            verification_decision: draft.decision,
+            manual_plate_number: plate,
+            officer_remarks: (draft.remarks || '').trim()
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        state.saving = false;
+
+        if (res.ok && data.status === 'success') {
+          stopBeeping();                               // acknowledged: silence now, until a new arrival
+          delete state.drafts[inc.id];                 // next render pre-fills from the saved record
+          state.selected = data.incident;
+          const at = state.incidents.findIndex(i => i.id === inc.id);
+          if (at >= 0) state.incidents[at] = data.incident;
+          if (data.counts) { state.counts = data.counts; state.lastPending = data.counts.pending; }
+          state.message = { id: inc.id, type: 'ok', text: data.message };
+          renderCounts(); renderList(); renderDetail(true);
+          loadIncidents();                             // reconcile filtered lists with the server
+        } else if (res.status === 409) {
+          state.message = { id: inc.id, type: 'info', text: data.message || 'This verification was already recorded.' };
+          renderDetail(true);
+          loadIncidents();
+        } else {
+          state.message = { id: inc.id, type: 'err', text: data.message || ('Error ' + res.status) };
+          renderDetail(true);
+        }
+      } catch (err) {
+        state.saving = false;
+        state.message = { id: inc.id, type: 'err', text: 'Network error. Nothing was saved, please try again.' };
+        renderDetail(true);
+      }
+    }
+
+    /* ----------------------------------------------------------------------
+       Lightbox (zoom)
+       ---------------------------------------------------------------------- */
+    function currentEvidenceUrl() {
+      if (!state.selected) return null;
+      const images = evidenceImages(state.selected);
+      const m = images[Math.min(state.thumbIndex, Math.max(images.length - 1, 0))];
+      return m ? m.url : null;
+    }
+    function openLightbox() {
+      const url = currentEvidenceUrl();
+      if (!url) return;
+      const img = $('lightboxImg');
+      img.src = url;
+      img.classList.remove('zoomed');
+      img.style.transformOrigin = 'center center';
+      img.classList.toggle('enhanced', state.enhance);
+      $('evidenceLightbox').classList.add('open');
+    }
+    function closeLightbox() { $('evidenceLightbox').classList.remove('open'); }
+    $('lightboxClose').addEventListener('click', closeLightbox);
+    $('lightboxEnhance').addEventListener('click', () => {
+      state.enhance = !state.enhance;
+      $('lightboxImg').classList.toggle('enhanced', state.enhance);
+      renderDetail(true);
+    });
+    $('lightboxImg').addEventListener('click', (e) => {
+      const img = e.currentTarget;
+      const r = img.getBoundingClientRect();
+      img.style.transformOrigin = `${((e.clientX - r.left) / r.width) * 100}% ${((e.clientY - r.top) / r.height) * 100}%`;
+      img.classList.toggle('zoomed');
+    });
+    $('evidenceLightbox').addEventListener('click', (e) => { if (e.target.id === 'evidenceLightbox') closeLightbox(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLightbox(); });
+
+    /* ----------------------------------------------------------------------
+       Register-vehicle modal (same behaviour as the other operator pages)
+       ---------------------------------------------------------------------- */
+    function openVehicleModal() {
+      $('vehicleModalBackdrop').classList.add('open');
+      loadRegisteredVehicles();
+    }
+    function closeVehicleModal() {
+      $('vehicleModalBackdrop').classList.remove('open');
+    }
+    window.addEventListener('click', (e) => {
+      if (e.target.classList.contains('sothebys-modal-backdrop')) e.target.classList.remove('open');
+    });
+
+    let cachedVehicles = [];
+    async function loadRegisteredVehicles() {
+      try {
+        const res = await fetch('/api/vehicles');
+        if (res.ok) {
+          const data = await res.json();
+          cachedVehicles = data.vehicles || [];
+          renderVehiclesList(cachedVehicles);
+        }
+      } catch (err) {}
+    }
+    function renderVehiclesList(list) {
+      const tbody = $('registeredVehiclesBody');
+      if (!list || list.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="4" class="table-empty-message" style="padding: 1.25rem;">No vehicles registered yet.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = list.map(v => `
+        <tr>
+          <td style="padding: 0.6rem 0.8rem;"><span class="sothebys-plate-badge" style="font-size: 0.78rem; padding: 2px 6px;">${escapeHtml(v.plate_number)}</span></td>
+          <td style="padding: 0.6rem 0.8rem; font-weight: 600;">${escapeHtml(v.owner_name)}</td>
+          <td style="padding: 0.6rem 0.8rem; color: var(--text-secondary);">${escapeHtml(v.email)}</td>
+          <td style="padding: 0.6rem 0.8rem; font-family: var(--font-mono); color: var(--champagne-gold);">${escapeHtml(v.phone_number || '—')}</td>
+        </tr>`).join('');
+    }
+    function filterVehiclesList() {
+      const query = ($('vehicleFilterInput').value || '').trim().toUpperCase();
+      renderVehiclesList(cachedVehicles.filter(v =>
+        String(v.plate_number).toUpperCase().includes(query) || String(v.owner_name).toUpperCase().includes(query)));
+    }
+    async function handleVehicleRegSubmit(e) {
+      e.preventDefault();
+      const btn = $('btnSaveVehicle');
+      const alertBox = $('vehicleModalAlert');
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin me-2"></i>Saving...';
+      const paint = (ok, text) => {
+        alertBox.style.display = 'block';
+        alertBox.style.background = ok ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)';
+        alertBox.style.border = '1px solid ' + (ok ? '#10B981' : '#EF4444');
+        alertBox.style.color = ok ? '#34D399' : '#F87171';
+        alertBox.innerText = text;
+      };
+      try {
+        const res = await fetch('/api/register_vehicle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            plate_number: $('regPlate').value, owner_name: $('regOwner').value,
+            email: $('regEmail').value, phone_number: $('regPhone').value
+          })
+        });
+        const data = await res.json();
+        if (res.ok && data.status === 'success') {
+          paint(true, data.message);
+          $('vehicleRegForm').reset();
+          loadRegisteredVehicles();
+        } else {
+          paint(false, data.message || 'Error registering vehicle.');
+        }
+      } catch (err) {
+        paint(false, 'Failed to connect to database.');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-floppy-disk me-2"></i>Save Vehicle Record to Database';
+      }
+    }
+
+    /* ----------------------------------------------------------------------
+       Boot
+       ---------------------------------------------------------------------- */
+    document.addEventListener('DOMContentLoaded', () => {
+      initOfficerHeader();
+      syncOfficerWithServer();
+
+      try { $('soundToggle').checked = localStorage.getItem(SOUND_KEY) !== 'off'; } catch (e) {}
+      $('soundToggle').addEventListener('change', (e) => {
+        if (!e.target.checked) stopBeeping();
+        ensureAudio();   // the click is the user gesture browsers require
+        try { localStorage.setItem(SOUND_KEY, e.target.checked ? 'on' : 'off'); } catch (err) {}
+      });
+      document.addEventListener('click', ensureAudio, { once: true });
+
+    window.manualRefreshIncidents = function() {
+      const icon = document.getElementById('refreshIncidentsIcon');
+      if (icon) icon.classList.add('fa-spin');
+      loadIncidents();
+      setTimeout(() => {
+        if (icon) icon.classList.remove('fa-spin');
+      }, 700);
+    };
+
+
+
+      document.querySelector('.ua-tab[data-tab="all"]').classList.add('active');
+      loadIncidents();
+      setInterval(loadIncidents, REFRESH_MS);
+    });
+  </script>
+</body>
+</html>

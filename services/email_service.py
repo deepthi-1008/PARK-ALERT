@@ -457,3 +457,74 @@ def send_paid_challan_email(to_email, plate_number, owner_name, fine_amount, vio
         logger.warning(f"Paid-challan email {violation_id}: no evidence image to attach.")
 
     return _send_with_retry(msg, to_email, f"paid challan #{violation_id}")
+
+
+# ---------------------------------------------------------------------
+# Officer alert: a violation whose plate could not be read or verified.
+# Sent to the officers registered for the violation's sector.
+# ---------------------------------------------------------------------
+def send_officer_alert_email(to_email, officer_name, violation_id, track_id, vehicle_type, reason, sector,
+                             evidence_path=None):
+    """Manual-review alert with the diagnostic reason and the evidence snapshot inline."""
+    import html as html_lib
+
+    if not to_email or "@" not in to_email or not SENDER_PASSWORD:
+        logger.warning(f"Skipping officer alert: invalid email ({to_email}) or missing password.")
+        return False
+
+    name = html_lib.escape(str(officer_name or "Officer"))
+    reason_safe = html_lib.escape(str(reason or "UNKNOWN"))
+    vtype = html_lib.escape(str(vehicle_type or "Motor Vehicle"))
+    sector_safe = html_lib.escape(str(sector or "-"))
+    text_body = (
+        f"Dear {officer_name or 'Officer'},\n\n"
+        f"Violation #{violation_id} (track #{track_id}, {vehicle_type or 'Motor Vehicle'}) in {sector or '-'} "
+        "could not be matched to a registered plate.\n"
+        f"Diagnostic reason: {reason or 'UNKNOWN'}\n\n"
+        "Please review the evidence snapshot and verify the vehicle manually.\n\n"
+        "PARK-ALERT Automated Traffic Enforcement System\n"
+    )
+    html_content = f"""
+    <html>
+    <body style="font-family: Arial, sans-serif; color: #333; background-color: #f9f9f9; padding: 20px;">
+        <div style="max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #e0e0e0; border-radius: 8px; padding: 25px;">
+            <h2 style="color:#b02a37; margin-top:0;">OFFICER ALERT: Plate needs manual review</h2>
+            <p style="font-size: 16px;">Dear <strong>{name}</strong>,</p>
+            <p style="font-size: 15px; line-height: 1.5;">
+                Violation <strong>#{violation_id}</strong> (track #{track_id}, {vtype}) in <strong>{sector_safe}</strong>
+                could not be matched to a registered plate.
+            </p>
+            <div style="background-color:#fff3cd; color:#664d03; padding:14px; border-left:4px solid #dc3545; border-radius:4px; margin:20px 0;">
+                <p style="margin:0; font-size:15px;"><strong>Diagnostic reason:</strong> {reason_safe}</p>
+            </div>
+            <p style="font-size: 14px; color: #666;">Evidence snapshot:</p>
+            <div style="text-align: center; margin: 20px 0;">
+                <img src="cid:evidence_img" style="max-width: 100%; border-radius: 6px; border: 1px solid #ddd;" alt="Evidence Snapshot" />
+            </div>
+            <p style="font-size: 12px; color: #888; border-top: 1px solid #eee; padding-top: 15px;">
+                PARK-ALERT Automated Traffic Enforcement System
+            </p>
+        </div>
+    </body>
+    </html>
+    """
+
+    msg = MIMEMultipart("related")
+    msg["Subject"] = f"OFFICER ALERT: Unreadable plate - Violation #{violation_id} ({sector or '-'})"
+    msg["From"] = SENDER_EMAIL
+    msg["To"] = to_email
+    alt = MIMEMultipart("alternative")
+    msg.attach(alt)
+    alt.attach(MIMEText(text_body, "plain", "utf-8"))
+    alt.attach(MIMEText(html_content, "html", "utf-8"))
+
+    if evidence_path and os.path.exists(evidence_path):
+        with open(evidence_path, "rb") as f:
+            ev = MIMEImage(f.read())
+        ev.add_header("Content-ID", "<evidence_img>")
+        ev.add_header("Content-Disposition", "inline", filename=os.path.basename(evidence_path))
+        msg.attach(ev)
+    else:
+        logger.warning(f"Officer alert {violation_id}: no evidence image to attach.")
+
+    return _send_with_retry(msg, to_email, f"officer alert #{violation_id}")

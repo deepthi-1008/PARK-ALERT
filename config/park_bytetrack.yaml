@@ -1,0 +1,12 @@
+# ByteTrack settings used by core/tracker.py (passed as tracker=...).
+# track_buffer (180) keeps a parked two-wheeler's track ID through short occlusions.
+# ZoneTracker.max_lost_frames (150) is the tracker's own memory and is not changed here.
+# Low thresholds keep every parked bike's box locked; the geometry filter in core/tracker.py
+# still removes sliver-shaped detections.
+tracker_type: bytetrack
+track_high_thresh: 0.25
+track_low_thresh: 0.10
+new_track_thresh: 0.28
+track_buffer: 180
+match_thresh: 0.85
+fuse_score: true

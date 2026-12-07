@@ -45,8 +45,8 @@ def initialize_database():
     dataset = [
         ("KA35X2474", "Deepthi H.A.", "+919632646431", "dhanushree.d1004@gmail.com"),
         ("KA31EE8156", "Rajesh Kumar", "+918147285105", "pattedapeksham@gmail.com"),
-        ("KA35E00152", "Priya Sharma", "+916361178587", "kcprajwal40@gmail.com"),
-        ("KA29EJ9484", "Anil Patel", "+918147285105", "kcprajwal007@gmail.com"),
+        ("KA35E00152", "Priya Sharma", "+916361178587", "shettikerikavya@gmail.com"),
+        ("KA29EJ9484", "Anil Patel", "+918147285105", "netravatikaramalli@gmail.com"),
         ("KA29ES1863", "Sunita Deshmukh", "+916361178587", "hadeepthibec@gmail.com"),
         ("KA37EC2109", "rahul", "+919964658870", "rahulsavanur1234@gmail.com"),
         ("KA29EL0375", "Rohan Verma", "+917676898449", "rohan@gmail.com"),

@@ -64,6 +64,17 @@ except ImportError:
     _EASYOCR_AVAILABLE = False
     logger.warning("easyocr is not installed (pip install easyocr) -- plate OCR will be disabled.")
 
+# Vehicle-class handling (v5). Class 3 is Motorcycle/Scooter in the COCO label set used
+# by the tracker. The plate on a two-wheeler sits in the lower part of its box.
+BIKE_CLASS_ID = 3
+BIKE_PLATE_REGION_TOP = 0.55      # read the bottom 45% of a two-wheeler's box first
+MIN_PLATE_CROP_WIDTH = 220        # crops narrower than this are upscaled before OCR
+DARK_PLATE_LEVEL = 70             # grey level below which a pixel is treated as black plate background
+BRIGHT_PLATE_LEVEL = 140          # grey level at or above which a pixel is treated as white/green plate background
+BIKE_LOWER_Y0, BIKE_LOWER_Y1 = 0.48, 0.96   # lower half of a two-wheeler, where its plate sits
+BIKE_SLICES = ((0.00, 0.55), (0.20, 0.80), (0.45, 1.00))   # overlapping left / centre / right slices
+BIKE_MIN_PLATE_WIDTH = 320        # bike plate crops are upscaled to at least this width
+
 # Standard Indian plate shape. Series is 1 or 2 letters; number is exactly 4 digits.
 # District is 1 or 2 digits.
 _PLATE_PATTERN = re.compile(r"^[A-Z]{2}[0-9]{1,2}[A-Z]{1,2}[0-9]{4}$")
@@ -76,18 +87,39 @@ _OCR_ALLOWLIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 # --------------------------------------------------------------------- #
 CONFUSION_PAIRS = frozenset({
     frozenset(("0", "O")), frozenset(("0", "D")), frozenset(("0", "Q")), frozenset(("0", "C")),
-    frozenset(("1", "I")), frozenset(("1", "L")),
+    frozenset(("1", "I")), frozenset(("1", "L")), frozenset(("1", "T")),
+    frozenset(("1", "7")), frozenset(("1", "4")),
+    frozenset(("4", "A")), frozenset(("4", "L")), frozenset(("A", "T")), frozenset(("A", "L")),
     frozenset(("2", "Z")),
-    frozenset(("5", "S")),
-    frozenset(("8", "B")),
+    frozenset(("5", "S")), frozenset(("5", "6")),
+    frozenset(("8", "B")), frozenset(("8", "3")), frozenset(("3", "9")), frozenset(("8", "9")),
     frozenset(("6", "G")),
-    frozenset(("4", "A")),
     frozenset(("K", "R")),
+    frozenset(("E", "F")),
+    frozenset(("S", "H")),
     # Digit-digit glyph confusions -- broken/faint strokes on worn or
     # green EV plates routinely close/open a loop and flip these pairs.
     frozenset(("6", "0")),
     frozenset(("8", "0")),
     frozenset(("3", "8")),
+    frozenset(("3", "1")),
+    frozenset(("7", "8")),
+    frozenset(("3", "6")),
+    frozenset(("7", "2")),
+    frozenset(("J", "3")),
+    frozenset(("J", "1")),
+    frozenset(("J", "I")),
+    frozenset(("J", "7")),
+    frozenset(("J", "L")),
+    frozenset(("J", "4")),
+    frozenset(("M", "H")),
+    frozenset(("M", "N")),
+    frozenset(("M", "W")),
+    frozenset(("M", "A")),
+    frozenset(("M", "C")),
+    frozenset(("M", "0")),
+    frozenset(("M", "1")),
+    frozenset(("M", "4")),
 })
 
 # Adjacency form of CONFUSION_PAIRS, built once, used to generate
@@ -130,7 +162,7 @@ def generate_transposition_variants(s: str) -> List[str]:
 # matching confusion table.
 _DIGIT_TO_LETTER_STATE = {"0": "O", "1": "I", "2": "Z", "4": "A", "5": "S", "6": "G", "8": "B"}
 _LETTER_TO_DIGIT = {"O": "0", "D": "0", "Q": "0", "I": "1", "L": "1", "Z": "2", "S": "5", "B": "8", "G": "6", "C": "0"}
-_DIGIT_TO_LETTER_SERIES = {"0": "C", "1": "I", "2": "Z", "4": "A", "5": "S", "6": "G", "8": "B"}
+_DIGIT_TO_LETTER_SERIES = {"0": "C", "1": "I", "2": "Z", "3": "J", "4": "A", "5": "S", "6": "G", "7": "T", "8": "B"}
 
 # Whole-block overrides for the 2-char STATE slot -- covers compound
 # misreads (e.g. K misread as R *and* A misread as 4 at once -> "R4")
@@ -206,7 +238,7 @@ def normalize_indian_plate(raw: str) -> Optional[str]:
 class PlateReader:
     """Wraps EasyOCR for vehicle-plate text extraction."""
 
-    def __init__(self, use_gpu: bool = False, min_confidence: float = 0.25):
+    def __init__(self, use_gpu: bool = False, min_confidence: float = 0.15):
         self.min_confidence = min_confidence
         self._lock = threading.Lock()
         self.reader = None
@@ -289,6 +321,184 @@ class PlateReader:
     # ------------------------------------------------------------------ #
     # OCR
     # ------------------------------------------------------------------ #
+    @staticmethod
+    def _inverted_otsu(gray: np.ndarray) -> np.ndarray:
+        """Otsu threshold with inverted polarity. Light lettering on a dark plate becomes dark
+        text on a light background, the form the OCR model reads best. Applied to every
+        crop, so a black plate is read whatever colour the vehicle body around it is."""
+        _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        inverted = cv2.bitwise_not(binary)
+        return cv2.morphologyEx(inverted, cv2.MORPH_CLOSE, np.ones((2, 2), np.uint8), iterations=1)
+
+    @staticmethod
+    def _dark_plate_subregions(crop_bgr: np.ndarray, max_regions: int = 2) -> List[np.ndarray]:
+        """Find dark, plate-shaped rectangles inside a vehicle crop (a black plate with white
+        lettering). A pixel is dark when its grey level is below DARK_PLATE_LEVEL. A blob
+        qualifies when it covers 1.5%-40% of the crop and its width:height ratio is 1.8-6.
+        Returns up to max_regions padded crops, largest first. Works on any body colour."""
+        h, w = crop_bgr.shape[:2]
+        if h < 8 or w < 8:
+            return []
+        gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
+        dark = (gray < DARK_PLATE_LEVEL).astype(np.uint8) * 255
+        dark = cv2.morphologyEx(dark, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8), iterations=1)
+        contours, _ = cv2.findContours(dark, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        total = float(h * w)
+        blobs = []
+        for c in contours:
+            x, y, bw, bh = cv2.boundingRect(c)
+            if bh == 0:
+                continue
+            area_frac = (bw * bh) / total
+            ratio = bw / float(bh)
+            if 0.015 <= area_frac <= 0.40 and 1.8 <= ratio <= 6.0:
+                blobs.append((bw * bh, x, y, bw, bh))
+        blobs.sort(reverse=True)
+        regions = []
+        for _, x, y, bw, bh in blobs[:max_regions]:
+            pad_x, pad_y = max(2, int(bw * 0.06)), max(2, int(bh * 0.15))
+            x0, y0 = max(0, x - pad_x), max(0, y - pad_y)
+            x1, y1 = min(w, x + bw + pad_x), min(h, y + bh + pad_y)
+            regions.append(crop_bgr[y0:y1, x0:x1].copy())
+        return regions
+
+    @staticmethod
+    def _bright_plate_subregions(crop_bgr: np.ndarray, max_regions: int = 2) -> List[np.ndarray]:
+        """Find bright, plate-shaped rectangles (white or green plates with dark lettering).
+        A blob qualifies when it covers 1.5%-40% of the crop, has a width:height ratio of
+        2-6, and fills at least 60% of its bounding box. Returns padded crops, largest first.
+        Non-plate bright panels that pass the shape test are rejected later by the plate
+        validator, so a false region costs OCR time but cannot produce a false plate."""
+        h, w = crop_bgr.shape[:2]
+        if h < 8 or w < 8:
+            return []
+        gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
+        bright = (gray >= BRIGHT_PLATE_LEVEL).astype(np.uint8) * 255
+        bright = cv2.morphologyEx(bright, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8), iterations=1)
+        contours, _ = cv2.findContours(bright, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        total = float(h * w)
+        blobs = []
+        for c in contours:
+            x, y, bw, bh = cv2.boundingRect(c)
+            if bh == 0:
+                continue
+            area_frac = (bw * bh) / total
+            ratio = bw / float(bh)
+            fill = cv2.contourArea(c) / float(bw * bh)
+            if 0.015 <= area_frac <= 0.40 and 2.0 <= ratio <= 6.0 and fill >= 0.60:
+                blobs.append((bw * bh, x, y, bw, bh))
+        blobs.sort(reverse=True)
+        regions = []
+        for _, x, y, bw, bh in blobs[:max_regions]:
+            pad_x, pad_y = max(2, int(bw * 0.06)), max(2, int(bh * 0.15))
+            x0, y0 = max(0, x - pad_x), max(0, y - pad_y)
+            x1, y1 = min(w, x + bw + pad_x), min(h, y + bh + pad_y)
+            regions.append(crop_bgr[y0:y1, x0:x1].copy())
+        return regions
+
+    @staticmethod
+    def _sharpen_upscale(crop: np.ndarray, min_width: int = BIKE_MIN_PLATE_WIDTH, max_scale: float = 4.0) -> np.ndarray:
+        """Upscale a narrow crop to at least min_width (Lanczos, at most max_scale times), then apply
+        unsharp masking so the character edges are crisp before CLAHE and OCR."""
+        w = crop.shape[1]
+        if w == 0:
+            return crop
+        if w < min_width:
+            scale = min(max_scale, min_width / float(w))
+            crop = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_LANCZOS4)
+        blur = cv2.GaussianBlur(crop, (0, 0), 1.2)
+        return cv2.addWeighted(crop, 1.5, blur, -0.5, 0)
+
+    @staticmethod
+    def _plate_like_rects(zone_bgr: np.ndarray, relaxed: bool = False) -> List[tuple]:
+        """Plate-shaped rectangles in a zone (dark plates with light lettering, and light plates),
+        ranked by plate likelihood. Filters out ground/asphalt shadows at the bottom edge."""
+        h, w = zone_bgr.shape[:2]
+        if h < 8 or w < 8:
+            return []
+        gray = cv2.cvtColor(zone_bgr, cv2.COLOR_BGR2GRAY)
+        rects = []
+        for mask in ((gray < DARK_PLATE_LEVEL), (gray >= BRIGHT_PLATE_LEVEL)):
+            m = cv2.morphologyEx(mask.astype(np.uint8) * 255, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8), iterations=1)
+            contours, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            for c in contours:
+                x, y, bw, bh = cv2.boundingRect(c)
+                if bh == 0 or bw == 0:
+                    continue
+                # Reject rectangles touching the bottom edge (road/pavement surface)
+                if (y + bh) / float(h) > 0.92:
+                    continue
+                # Reject rectangles that span across the full width (road/curb strips)
+                if bw / float(w) > 0.72:
+                    continue
+                frac = (bw * bh) / float(h * w)
+                ratio = bw / float(bh)
+                fill = cv2.contourArea(c) / float(bw * bh)
+                if relaxed:
+                    ok = 0.005 <= frac <= 0.50 and 1.2 <= ratio <= 6.5 and fill >= 0.35
+                else:
+                    ok = 0.015 <= frac <= 0.40 and 1.4 <= ratio <= 5.5 and fill >= 0.50
+                if ok:
+                    cx_norm = (x + bw / 2.0) / float(w)
+                    cy_norm = (y + bh / 2.0) / float(h)
+                    dist_to_ideal = np.hypot(cx_norm - 0.5, cy_norm - 0.65)
+                    score = (bw * bh) * (1.0 / (1.0 + 2.0 * dist_to_ideal))
+                    rects.append((score, x, y, bw, bh))
+        rects.sort(reverse=True)
+        return rects
+
+    def extract_plate_evidence_crop(self, native_crop: Optional[np.ndarray], cls_id: Optional[int] = None):
+        """Focused plate evidence image: tightly cropped around the license plate with 25% padding
+        and upscaled to at least 360 px wide. Never crops random vehicle parts like windows or door handles."""
+        try:
+            if native_crop is None or not isinstance(native_crop, np.ndarray) or native_crop.size == 0:
+                return native_crop
+            h, w = native_crop.shape[:2]
+
+            # 1. Determine vehicle plate zone (bike fender vs car bumper)
+            if cls_id == BIKE_CLASS_ID:
+                zy0, zy1, zx0, zx1 = 0.28, 0.78, 0.10, 0.90
+            else:
+                zy0, zy1, zx0, zx1 = 0.40, 0.95, 0.10, 0.90
+
+            zone_y0, zone_y1 = int(h * zy0), int(h * zy1)
+            zone_x0, zone_x1 = int(w * zx0), int(w * zx1)
+            zone = native_crop[zone_y0:zone_y1, zone_x0:zone_x1]
+
+            crop = None
+            if zone.size and self.reader is not None:
+                scale = min(3.5, max(1.0, 360.0 / float(zone.shape[1])))
+                zone_up = cv2.resize(zone, None, fx=scale, fy=scale, interpolation=cv2.INTER_LANCZOS4)
+                dets = self._run_ocr(zone_up)
+                valid_dets = [d for d in dets if any(ch.isalnum() for ch in d.get("text", ""))]
+                if valid_dets:
+                    bx0 = min(d["x0"] for d in valid_dets) / scale + zone_x0
+                    bx1 = max(d["x1"] for d in valid_dets) / scale + zone_x0
+                    by0 = min(d["y0"] for d in valid_dets) / scale + zone_y0
+                    by1 = max(d["y1"] for d in valid_dets) / scale + zone_y0
+                    px = max(25, int((bx1 - bx0) * 0.25))
+                    py = max(15, int((by1 - by0) * 0.25))
+                    crop = native_crop[max(0, int(by0 - py)):min(h, int(by1 + py)),
+                                       max(0, int(bx0 - px)):min(w, int(bx1 + px))]
+
+            # 2. If no text was detected, fall back to the central plate mounting zone (never random contours!)
+            if crop is None or crop.size == 0:
+                if cls_id == BIKE_CLASS_ID:
+                    cy0, cy1 = int(h * 0.32), int(h * 0.72)
+                    cx0, cx1 = int(w * 0.15), int(w * 0.85)
+                else:
+                    cy0, cy1 = int(h * 0.48), int(h * 0.92)
+                    cx0, cx1 = int(w * 0.15), int(w * 0.85)
+                crop = native_crop[cy0:cy1, cx0:cx1]
+
+            if crop is None or crop.size == 0:
+                return native_crop
+
+            return self._sharpen_upscale(crop, min_width=360, max_scale=5.0)
+        except Exception:
+            logger.exception("Could not build the focused plate evidence crop.")
+            return native_crop
+
     def _run_ocr(self, image: np.ndarray) -> List[dict]:
         """Run EasyOCR on one image and return detections with their
         bounding-box geometry: x0/x1 (left/right), y0/y1 (top/bottom),
@@ -413,13 +623,17 @@ class PlateReader:
             logger.exception("Preprocessing failed on a vehicle crop.")
             return []
 
-        # Each pass keeps its own detections so rows are assembled from
-        # one image at a time (see v4 note 3).
-        passes: List[List[dict]] = [self._run_ocr(enhanced)]
+        # Pass 0: Raw native_crop (crucial! EasyOCR is trained on RGB/BGR natural images).
+        # Passes 1-4: Contrast-enhanced, inverted Otsu, dark/green EV background, and adaptive binarize.
+        passes: List[List[dict]] = [self._run_ocr(native_crop), self._run_ocr(enhanced)]
 
         dark_bin = self._dark_background_mask(native_crop, gray)
         if dark_bin is not None:
             passes.append(self._run_ocr(dark_bin))
+
+        # Always run the inverted-Otsu pass, so black plates with white lettering are read
+        # even when the surrounding vehicle body is bright (the old gate skipped this case).
+        passes.append(self._run_ocr(self._inverted_otsu(enhanced)))
 
         longest = max((len(d["text"]) for p in passes for d in p), default=0)
         if longest < 4:
@@ -457,6 +671,61 @@ class PlateReader:
                 seen.add(c)
                 unique_ordered.append(c)
         return unique_ordered
+
+    # ------------------------------------------------------------------ #
+    # Vehicle-aware entry point (v5)
+    # ------------------------------------------------------------------ #
+    @staticmethod
+    def _upscale_if_small(crop: np.ndarray) -> np.ndarray:
+        """Upscale a small crop with bicubic interpolation BEFORE CLAHE, denoising and
+        OCR. Crops narrower than MIN_PLATE_CROP_WIDTH are scaled up to that width,
+        capped at 4x so noise is not amplified without limit."""
+        h, w = crop.shape[:2]
+        if w == 0 or w >= MIN_PLATE_CROP_WIDTH:
+            return crop
+        scale = min(4.0, MIN_PLATE_CROP_WIDTH / float(w))
+        return cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+
+    def read_vehicle_candidates(self, native_crop: Optional[np.ndarray], cls_id: Optional[int] = None) -> List[str]:
+        """Plate candidates for one tracked vehicle.
+
+        Reads the focused plate mounting zone first (rescaled and enhanced), followed by
+        the full vehicle crop upscaled if small. Avoids narrow vertical slicing that chops
+        plates in half."""
+        if self.reader is None or native_crop is None or not isinstance(native_crop, np.ndarray) or native_crop.size == 0:
+            return []
+
+        h, w = native_crop.shape[:2]
+        candidates: List[str] = []
+
+        # Focused plate mounting zone:
+        # Motorcycles/scooters (cls_id == 3): plate sits in the fender zone (y: 28%-78%, x: 10%-90%)
+        # Cars/trucks/buses: plate sits on the bumper/trunk (y: 40%-95%, x: 10%-90%)
+        if cls_id == BIKE_CLASS_ID:
+            zy0, zy1, zx0, zx1 = 0.28, 0.78, 0.10, 0.90
+        else:
+            zy0, zy1, zx0, zx1 = 0.40, 0.95, 0.10, 0.90
+
+        zone_y0, zone_y1 = int(h * zy0), int(h * zy1)
+        zone_x0, zone_x1 = int(w * zx0), int(w * zx1)
+        zone = native_crop[zone_y0:zone_y1, zone_x0:zone_x1]
+
+        if zone.size:
+            scale = min(3.5, max(1.0, 360.0 / float(zone.shape[1])))
+            zone_up = cv2.resize(zone, None, fx=scale, fy=scale, interpolation=cv2.INTER_LANCZOS4)
+            cands_zone = self.read_plate_candidates(zone_up)
+            candidates.extend(cands_zone)
+
+        # Full native crop upscaled if small
+        cands_full = self.read_plate_candidates(self._upscale_if_small(native_crop))
+        candidates.extend(cands_full)
+
+        seen, out = set(), []
+        for c in candidates:
+            if c and c not in seen:
+                seen.add(c)
+                out.append(c)
+        return out
 
     def read_plate(self, native_crop: Optional[np.ndarray]) -> Optional[str]:
         """Convenience wrapper: best single candidate, or None."""

@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+venv/
+.env.local
+.git/
+.gitignore
+ngrok.exe
+static/uploads/*.mp4
+static/evidence/*.jpg
+*.log
